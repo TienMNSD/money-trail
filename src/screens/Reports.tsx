@@ -1,0 +1,172 @@
+import { useState } from 'react';
+import type { NavProps } from '../App';
+import { useAllTransactions, useCategories } from '../ui/hooks';
+import { byCategory, totals } from '../core/stats';
+import { MonthPicker } from '../ui/components';
+import { formatVnd, monthLabel, shiftMonth } from '../ui/format';
+import type { Source } from '../core/types';
+
+type SrcFilter = 'all' | Source;
+
+function compact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace('.0', '')}tr`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(n);
+}
+
+export function Reports({ month, setMonth }: NavProps) {
+  const all = useAllTransactions();
+  const { map } = useCategories();
+  const [src, setSrc] = useState<SrcFilter>('all');
+  const [side, setSide] = useState<'expense' | 'income'>('expense');
+  const [hover, setHover] = useState<number | null>(null);
+  const [table, setTable] = useState(false);
+  if (!all) return <div className="loading">Đang tải…</div>;
+
+  const scoped = src === 'all' ? all : all.filter((t) => t.source === src);
+  const monthTxs = scoped.filter((t) => t.datetime.startsWith(month));
+  const cats = byCategory(monthTxs, map, side);
+  const catTotal = cats.reduce((s, [, v]) => s + v, 0);
+  const maxCat = cats[0]?.[1] ?? 1;
+
+  const months = Array.from({ length: 6 }, (_, i) => shiftMonth(month, i - 5));
+  const series = months.map((m) => ({ m, ...totals(scoped.filter((t) => t.datetime.startsWith(m)), map) }));
+  const maxV = Math.max(1, ...series.flatMap((s) => [s.income, s.expense]));
+
+  // Daily spending this month
+  const [y, mo] = month.split('-').map(Number);
+  const days = new Date(y, mo, 0).getDate();
+  const daily = Array.from({ length: days }, () => 0);
+  for (const t of monthTxs) {
+    if (t.amount >= 0 || map.get(t.categoryId ?? '')?.kind === 'transfer') continue;
+    daily[Number(t.datetime.slice(8, 10)) - 1] += -t.amount;
+  }
+  const maxDay = Math.max(1, ...daily);
+  const spentDays = daily.filter((d) => d > 0).length;
+
+  // Chart geometry
+  const W = 340, H = 170, padL = 4, padB = 22, padT = 18;
+  const groupW = (W - padL) / months.length;
+  const barW = Math.min(18, groupW / 3);
+  const yOf = (v: number) => padT + (H - padT - padB) * (1 - v / maxV);
+
+  return (
+    <>
+      <header className="page-head">
+        <h1>Báo cáo</h1>
+        <MonthPicker month={month} setMonth={setMonth} />
+      </header>
+      <div className="chips">
+        {(
+          [
+            ['all', 'Tất cả nguồn'],
+            ['bank', '🏦 VCB'],
+            ['cash', '💵 Tiền mặt'],
+          ] as [SrcFilter, string][]
+        ).map(([k, l]) => (
+          <button key={k} className={`chip ${src === k ? 'active' : ''}`} onClick={() => setSrc(k)}>
+            {l}
+          </button>
+        ))}
+      </div>
+
+      <section className="card viz-root">
+        <div className="card-title-row">
+          <h2>Thu và chi 6 tháng gần nhất</h2>
+          <button className="link small" onClick={() => setTable(!table)}>{table ? 'Biểu đồ' : 'Bảng'}</button>
+        </div>
+        <div className="legend">
+          <span><i style={{ background: 'var(--series-1)' }} />Thu</span>
+          <span><i style={{ background: 'var(--series-2)' }} />Chi</span>
+        </div>
+        {table ? (
+          <table className="data-table">
+            <thead><tr><th>Tháng</th><th>Thu</th><th>Chi</th><th>Chênh lệch</th></tr></thead>
+            <tbody>
+              {series.map((s) => (
+                <tr key={s.m}><td>{s.m.slice(5)}/{s.m.slice(2, 4)}</td><td>{formatVnd(s.income)}</td><td>{formatVnd(s.expense)}</td><td>{formatVnd(s.net)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <div className="chart-wrap">
+            <svg viewBox={`0 0 ${W} ${H}`} className="chart" onMouseLeave={() => setHover(null)}>
+              <line x1={0} x2={W} y1={H - padB} y2={H - padB} className="axis" />
+              {series.map((s, i) => {
+                const cx = padL + groupW * i + groupW / 2;
+                const active = hover === i;
+                return (
+                  <g key={s.m} onClick={() => setHover(active ? null : i)} onMouseEnter={() => setHover(i)}>
+                    <rect x={cx - groupW / 2} y={0} width={groupW} height={H} fill="transparent" />
+                    {active && <rect x={cx - groupW / 2 + 2} y={padT - 4} width={groupW - 4} height={H - padT - padB + 4} className="hover-band" />}
+                    <path d={barPath(cx - barW - 1, yOf(s.income), barW, H - padB)} fill="var(--series-1)" />
+                    <path d={barPath(cx + 1, yOf(s.expense), barW, H - padB)} fill="var(--series-2)" />
+                    <text x={cx} y={H - 6} textAnchor="middle" className={`tick ${s.m === month ? 'strong' : ''}`}>
+                      {s.m.slice(5)}/{s.m.slice(2, 4)}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+            {hover != null && (
+              <div className="tooltip" style={{ left: `${((padL + groupW * hover + groupW / 2) / W) * 100}%` }}>
+                <b>{monthLabel(series[hover].m)}</b>
+                <span><i style={{ background: 'var(--series-1)' }} />Thu {formatVnd(series[hover].income)}</span>
+                <span><i style={{ background: 'var(--series-2)' }} />Chi {formatVnd(series[hover].expense)}</span>
+                <span>Còn {formatVnd(series[hover].net)}</span>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <div className="card-title-row">
+          <h2>{side === 'expense' ? 'Chi' : 'Thu'} theo danh mục · {formatVnd(catTotal)}</h2>
+          <div className="segmented small">
+            <button className={side === 'expense' ? 'active' : ''} onClick={() => setSide('expense')}>Chi</button>
+            <button className={side === 'income' ? 'active' : ''} onClick={() => setSide('income')}>Thu</button>
+          </div>
+        </div>
+        {cats.length === 0 && <p className="muted">Chưa có dữ liệu tháng này.</p>}
+        {cats.map(([id, v]) => {
+          const c = map.get(id);
+          return (
+            <div key={id} className="hbar-row" title={`${c?.name}: ${formatVnd(v)}`}>
+              <div className="hbar-label">
+                <span>{c?.icon ?? '❔'} {c?.name ?? 'Chưa phân loại'}</span>
+                <span>{formatVnd(v)} <small className="muted">{Math.round((v / catTotal) * 100)}%</small></span>
+              </div>
+              <div className="hbar"><div style={{ width: `${(v / maxCat) * 100}%` }} /></div>
+            </div>
+          );
+        })}
+      </section>
+
+      <section className="card">
+        <h2>Chi theo ngày</h2>
+        <p className="muted small">
+          Trung bình {formatVnd(Math.round(daily.reduce((a, b) => a + b, 0) / Math.max(1, spentDays)))} / ngày có chi
+          · cao nhất {formatVnd(maxDay === 1 ? 0 : maxDay)}
+        </p>
+        <div className="daily">
+          {daily.map((v, i) => (
+            <div key={i} className="daily-col" title={`${i + 1}/${mo}: ${formatVnd(v)}`}>
+              <div style={{ height: `${(v / maxDay) * 100}%` }} />
+              {(i === 0 || (i + 1) % 5 === 0) && <small>{i + 1}</small>}
+            </div>
+          ))}
+        </div>
+        <p className="muted small">Đỉnh cột: {compact(maxDay === 1 ? 0 : maxDay)}</p>
+      </section>
+    </>
+  );
+}
+
+/** Bar with 4px rounded top, square at the baseline. */
+function barPath(x: number, y: number, w: number, base: number): string {
+  const h = base - y;
+  if (h <= 0.5) return '';
+  const r = Math.min(4, w / 2, h);
+  return `M${x},${base}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${base}Z`;
+}

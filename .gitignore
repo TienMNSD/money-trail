@@ -1,0 +1,9 @@
+node_modules
+dist
+public/tesseract
+# Real screenshots contain your account number & names - never commit them.
+samples/
+*.PNG
+*.png
+!public/icons/*.png
+.claude/settings.local.json
