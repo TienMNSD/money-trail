@@ -1,4 +1,4 @@
-# Tiền đi đâu — quản lý thu chi cá nhân (PWA offline)
+# Money Trail — quản lý thu chi cá nhân (PWA offline)
 
 Web-app chạy trên iPhone (Thêm vào Màn hình chính), **không server, không gửi dữ liệu đi đâu**.
 Dữ liệu nằm trong IndexedDB của chính iPhone.
@@ -24,10 +24,10 @@ npm run build
 ```
 
 ## Đưa lên iPhone (GitHub Pages, miễn phí)
-1. Tạo repo **public** trên GitHub (Pages miễn phí yêu cầu public; repo chỉ chứa code, **không** chứa dữ liệu chi tiêu. `.gitignore` đã chặn ảnh chụp thật).
+1. Tạo repo **public** tên `money-trail` trên GitHub (Pages miễn phí yêu cầu public; repo chỉ chứa code, **không** chứa dữ liệu chi tiêu. `.gitignore` đã chặn ảnh chụp thật).
 2. Đẩy code lên nhánh `main`.
 3. Repo → **Settings → Pages → Build and deployment → Source: GitHub Actions**. Workflow `.github/workflows/deploy.yml` tự test + build + deploy.
-4. Trên iPhone mở **Safari** → `https://<username>.github.io/<tên-repo>/` → nút Chia sẻ → **Thêm vào MH chính**.
+4. Trên iPhone mở **Safari** → `https://<username>.github.io/money-trail/` → nút Chia sẻ → **Thêm vào MH chính**.
 5. Mở app từ màn hình chính một lần khi có mạng (để tải ~11MB bộ OCR vào bộ nhớ đệm). Sau đó dùng offline hoàn toàn.
 
 Cập nhật app: push code mới → mở app khi có mạng là tự cập nhật.

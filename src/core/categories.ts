@@ -1,7 +1,21 @@
-import type { Category, Rule } from './types';
+import type { Category, Rule, Source } from './types';
 
 export const WITHDRAW_CATEGORY = 'rut-tien-mat';
 export const DEPOSIT_CATEGORY = 'nop-tien-mat';
+/** Money collected/paid on behalf of others: not personal income or spending. */
+export const SHARED_CATEGORY = 'thu-chi-ho';
+/** Lending/borrowing; each transaction names a person. */
+export const LOAN_CATEGORY = 'vay-no';
+/** Money moved between two of your own accounts (auto-paired on import). */
+export const INTERNAL_CATEGORY = 'chuyen-noi-bo';
+
+/** Which transfer categories fit a transaction's direction and source. */
+export function transferAllowed(categoryId: string, amount: number, source: Source): boolean {
+  if (categoryId === WITHDRAW_CATEGORY) return source === 'bank' && amount < 0;
+  if (categoryId === DEPOSIT_CATEGORY) return source === 'bank' && amount >= 0;
+  if (categoryId === INTERNAL_CATEGORY) return source === 'bank';
+  return true;
+}
 
 export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'an-uong', name: 'Ăn uống', icon: '🍜', kind: 'expense', color: '#e8833a', order: 1 },
@@ -20,6 +34,9 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'thu-khac', name: 'Thu khác', icon: '➕', kind: 'income', color: '#7fcf9c', order: 22 },
   { id: WITHDRAW_CATEGORY, name: 'Rút tiền mặt', icon: '🏧', kind: 'transfer', color: '#5f8fa8', order: 30 },
   { id: DEPOSIT_CATEGORY, name: 'Nộp tiền mặt', icon: '📥', kind: 'transfer', color: '#5f8fa8', order: 31 },
+  { id: SHARED_CATEGORY, name: 'Thu chi hộ', icon: '🤝', kind: 'transfer', color: '#8a7fb8', order: 32 },
+  { id: LOAN_CATEGORY, name: 'Vay nợ', icon: '📒', kind: 'transfer', color: '#b88a5f', order: 33 },
+  { id: INTERNAL_CATEGORY, name: 'Chuyển giữa tài khoản', icon: '🔁', kind: 'transfer', color: '#5f8fa8', order: 34 },
 ];
 
 const r = (pattern: string, categoryId: string): Rule => ({ pattern, categoryId, learned: false, updatedAt: 0 });

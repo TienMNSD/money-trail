@@ -23,6 +23,20 @@ export interface ParsedTx {
   counterparty: string;
   /** True if this card was the last one in the image (memo may be cut off). */
   maybeTruncated: boolean;
+  /**
+   * 'minute' when the bank shows no seconds: the dedupe key then also includes the balance, so two
+   * equal payments in the same minute stay two transactions. Undefined = seconds known.
+   */
+  precision?: 'second' | 'minute';
+  /**
+   * The screenshot shows no date for this item (Techcombank items above the first date header).
+   * `datetime` is then `0000-00-00THH:MM:00`; core/dateResolve.ts must fill the date before import.
+   */
+  undated?: boolean;
+  /** For undated items: earliest possible date (the day after the date header below them). */
+  notBefore?: string;
+  /** Date filled in by core/dateResolve.ts (inferred or picked), not read from the image. */
+  dateGuessed?: boolean;
 }
 
 const HEADER_LINE =
@@ -95,9 +109,8 @@ export function parseVcbText(text: string): ParsedTx[] {
     const { ref, memo } = splitRef(rest.trim());
     const amountAbs = toNumber(amountRaw);
     const sign = signRaw === '+' ? 1 : -1;
-    const month = Number(mm), day = Number(dd);
-    if (!amountAbs || month < 1 || month > 12 || day < 1 || day > 31) return;
-    if (Number(hh) > 23 || Number(mi) > 59 || Number(ss) > 59) return;
+    // An impossible date/time (OCR misread) is kept: importParsed reports it and saves nothing for it.
+    if (!amountAbs) return;
     out.push({
       account,
       amount: sign * amountAbs,
@@ -112,9 +125,26 @@ export function parseVcbText(text: string): ParsedTx[] {
   return out;
 }
 
-/** Primary dedupe key: same account, same second, same signed amount. */
-export function dedupeKey(t: Pick<ParsedTx, 'account' | 'datetime' | 'amount'>): string {
-  return `${t.account}|${t.datetime}|${t.amount}`;
+/**
+ * Primary dedupe key: same account, same second, same signed amount. With minute precision the
+ * balance is added, otherwise two equal payments in the same minute would merge.
+ */
+export function dedupeKey(
+  t: Pick<ParsedTx, 'account' | 'datetime' | 'amount'> & { balance?: number | null; precision?: 'second' | 'minute' },
+): string {
+  const base = `${t.account}|${t.datetime}|${t.amount}`;
+  return t.precision === 'minute' ? `${base}|${t.balance ?? ''}` : base;
+}
+
+/** Rebuild a stored dedupe key with some parts changed, keeping any extra parts (the balance). */
+export function rekey(
+  key: string,
+  change: { account?: string; datetime?: string; amount?: number; balance?: number | null },
+): string {
+  const [account, datetime, amount, ...rest] = key.split('|');
+  // The balance part exists only in minute-precision keys; replace it there, never add it.
+  if (rest.length && change.balance !== undefined) rest[0] = String(change.balance ?? '');
+  return [change.account ?? account, change.datetime ?? datetime, change.amount ?? amount, ...rest].join('|');
 }
 
 /** Secondary key used for fuzzy matching when OCR misread the time. */

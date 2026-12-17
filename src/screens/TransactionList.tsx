@@ -1,17 +1,19 @@
 import { useState } from 'react';
 import type { NavProps } from '../App';
-import { useAllTransactions, useCategories } from '../ui/hooks';
+import { useAccounts, useAllTransactions, useCategories } from '../ui/hooks';
 import { bankGaps, totals } from '../core/stats';
 import { MonthPicker, TxRow } from '../ui/components';
 import { dayLabel, formatVnd } from '../ui/format';
 import { fold } from '../core/text';
 import type { Transaction } from '../core/types';
 
-type Filter = 'all' | 'bank' | 'cash' | 'review';
+/** 'all', 'review', or an account id. */
+type Filter = string;
 
 export function TransactionList({ month, setMonth, onEdit }: NavProps) {
   const all = useAllTransactions();
   const { map } = useCategories();
+  const accounts = useAccounts();
   const [filter, setFilter] = useState<Filter>('all');
   const [q, setQ] = useState('');
   if (!all) return <div className="loading">Đang tải…</div>;
@@ -20,8 +22,7 @@ export function TransactionList({ month, setMonth, onEdit }: NavProps) {
   const fq = fold(q);
   const txs = all.filter((t) => {
     if (filter !== 'review' && !t.datetime.startsWith(month)) return false;
-    if (filter === 'bank' && t.source !== 'bank') return false;
-    if (filter === 'cash' && t.source !== 'cash') return false;
+    if (filter !== 'all' && filter !== 'review' && t.accountId !== filter) return false;
     if (filter === 'review' && !(t.partial || gaps.has(t.id!))) return false;
     if (fq && !fold(`${t.memo} ${t.counterparty ?? ''} ${t.note ?? ''} ${map.get(t.categoryId ?? '')?.name ?? ''}`).includes(fq))
       return false;
@@ -46,8 +47,7 @@ export function TransactionList({ month, setMonth, onEdit }: NavProps) {
         {(
           [
             ['all', 'Tất cả'],
-            ['bank', '🏦 VCB'],
-            ['cash', '💵 Tiền mặt'],
+            ...accounts.list.map((a) => [a.id, `${a.type === 'cash' ? '💵' : '🏦'} ${a.name}`]),
             ['review', '⚠️ Cần kiểm tra'],
           ] as [Filter, string][]
         ).map(([k, l]) => (
@@ -59,7 +59,7 @@ export function TransactionList({ month, setMonth, onEdit }: NavProps) {
       <input className="search" placeholder="Tìm nội dung, người nhận…" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="mini-summary">
         <span className="pos">+{formatVnd(tot.income)}</span>
-        <span className="neg">−{formatVnd(tot.expense)}</span>
+        <span className="neg">{tot.expense >= 0 ? `−${formatVnd(tot.expense)}` : `+${formatVnd(-tot.expense)}`}</span>
       </div>
       {filter === 'review' && txs.length > 0 && (
         <p className="muted small-pad">
@@ -77,7 +77,7 @@ export function TransactionList({ month, setMonth, onEdit }: NavProps) {
               <span className={net >= 0 ? 'pos' : 'neg'}>{formatVnd(net, true)}</span>
             </div>
             {list.map((t) => (
-              <TxRow key={t.id} t={t} cat={map.get(t.categoryId ?? '')} warn={gaps.has(t.id!)} onClick={() => onEdit(t)} />
+              <TxRow key={t.id} t={t} cat={map.get(t.categoryId ?? '')} accountName={accounts.map.get(t.accountId ?? '')?.name} warn={gaps.has(t.id!)} onClick={() => onEdit(t)} />
             ))}
           </section>
         );

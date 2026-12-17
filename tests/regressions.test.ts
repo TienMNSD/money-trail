@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { MoneyDB } from '../src/core/db';
-import { importParsed } from '../src/core/importer';
+import { importAs } from './helpers';
 import { parseVcbText } from '../src/core/vcbParser';
 import { bankBalance, bankGaps, cashBalance } from '../src/core/stats';
 import { learnCategory } from '../src/core/learn';
@@ -27,14 +27,14 @@ describe('review fixes', () => {
       card('-50,000', '15-12-2026 18:00:00', '950,000', 'grab') +
       card('+50,000', '15-12-2026 12:30:00', '1,000,000', 'hoan tien') +
       card('-50,000', '15-12-2026 09:00:00', '950,000', 'grab');
-    const r = await importParsed(db, parseVcbText(t));
+    const r = await importAs(db, parseVcbText(t));
     expect(r.added).toHaveLength(3);
   });
 
   it('#1 OCR time misread (1 digit) is still a duplicate', async () => {
     const t = card('-50,000', '15-12-2026 12:39:25', '950,000', 'x');
-    await importParsed(db, parseVcbText(t));
-    const r = await importParsed(db, parseVcbText(t.replace('12:39:25', '12:59:25')));
+    await importAs(db, parseVcbText(t));
+    const r = await importAs(db, parseVcbText(t.replace('12:39:25', '12:59:25')));
     expect(r.added).toHaveLength(0);
   });
 
@@ -43,15 +43,15 @@ describe('review fixes', () => {
       card('-1,100', '15-12-2026 10:00:05', '998,900', 'phi') +
       card('-100,000', '15-12-2026 10:00:05', '1,000,000', 'x') +
       card('+1,100,000', '15-12-2026 09:00:00', '1,100,000', 'luong');
-    await importParsed(db, parseVcbText(t));
+    await importAs(db, parseVcbText(t));
     const all = await db.transactions.toArray();
     expect([...bankGaps(all)]).toEqual([]);
     expect(bankBalance(all)!.balance).toBe(998900);
   });
 
   it('#3 completing a truncated memo re-categorizes (ATM) and updates cash', async () => {
-    await importParsed(db, parseVcbText(`S6 du TK VCB ${A} -2,000,000 VND luc 15-12-2026 10:00:05. S6 du 1,000,000 VND. Ref MBVCB.123.`));
-    await importParsed(
+    await importAs(db, parseVcbText(`S6 du TK VCB ${A} -2,000,000 VND luc 15-12-2026 10:00:05. S6 du 1,000,000 VND. Ref MBVCB.123.`));
+    await importAs(
       db,
       parseVcbText(
         `S6 du TK VCB ${A} -2,000,000 VND luc 15-12-2026 10:00:05. S6 du 1,000,000 VND. Ref MBVCB.123.RUT TIEN ATM tai 123\n` +
@@ -64,15 +64,15 @@ describe('review fixes', () => {
   });
 
   it('#3 a manual category is never overwritten by memo completion', async () => {
-    await importParsed(db, parseVcbText(`S6 du TK VCB ${A} -2,000,000 VND luc 15-12-2026 10:00:05. S6 du 1,000,000 VND. Ref MBVCB.123.`));
+    await importAs(db, parseVcbText(`S6 du TK VCB ${A} -2,000,000 VND luc 15-12-2026 10:00:05. S6 du 1,000,000 VND. Ref MBVCB.123.`));
     const t = (await db.transactions.toArray())[0];
     await db.transactions.update(t.id!, { categoryId: 'gia-dinh', categoryManual: true });
-    await importParsed(db, parseVcbText(`S6 du TK VCB ${A} -2,000,000 VND luc 15-12-2026 10:00:05. S6 du 1,000,000 VND. Ref MBVCB.123.RUT TIEN ATM\nS6 du TK VCB ${A} -1 VND luc 14-12-2026 10:00:05. S6 du 3,000,001 VND. Ref MBVCB.1.x`));
+    await importAs(db, parseVcbText(`S6 du TK VCB ${A} -2,000,000 VND luc 15-12-2026 10:00:05. S6 du 1,000,000 VND. Ref MBVCB.123.RUT TIEN ATM\nS6 du TK VCB ${A} -1 VND luc 14-12-2026 10:00:05. S6 du 3,000,001 VND. Ref MBVCB.1.x`));
     expect((await db.transactions.get(t.id!))!.categoryId).toBe('gia-dinh');
   });
 
   it('#4 does not learn from own-name transfer memos without recipient', async () => {
-    await importParsed(db, parseVcbText(card('-45,000', '14-12-2026 13:07:24', '6,492,218', 'NGUYEN VAN A chuyen')));
+    await importAs(db, parseVcbText(card('-45,000', '14-12-2026 13:07:24', '6,492,218', 'NGUYEN VAN A chuyen')));
     const tx = (await db.transactions.toArray())[0];
     expect(learnKey(tx)).toBe('');
     expect(await learnCategory(db, tx, 'gia-dinh')).toBe(false);
@@ -86,9 +86,9 @@ describe('review fixes', () => {
     expect(learnKey({ memo: 'x toi 1 GRAB', counterparty: 'GRAB' })).toBe('grab');
   });
 
-  it('#7 glued year+hour parses; invalid times are rejected', () => {
+  it('#7 glued year+hour parses; invalid times are kept for importParsed to count (BUG-NACT-01)', () => {
     expect(parseVcbText(`S6 du TK VCB ${A} -5,000 VND luc 15-12-202610:00:05. S6 du 1 VND. Ref MBVCB.1.x`)).toHaveLength(1);
-    expect(parseVcbText(`S6 du TK VCB ${A} -5,000 VND luc 15-12-2026 25:61:05. S6 du 1 VND. Ref MBVCB.1.x`)).toHaveLength(0);
+    expect(parseVcbText(`S6 du TK VCB ${A} -5,000 VND luc 15-12-2026 25:61:05. S6 du 1 VND. Ref MBVCB.1.x`)).toHaveLength(1);
   });
 
   it('amounts >= 1 billion', () => {
@@ -97,7 +97,7 @@ describe('review fixes', () => {
   });
 
   it('cash deposit into bank reduces the cash wallet', async () => {
-    const r = await importParsed(db, parseVcbText(card('+300,000', '15-12-2026 10:00:00', '1,300,000', 'NOP TIEN MAT TAI QUAY')));
+    const r = await importAs(db, parseVcbText(card('+300,000', '15-12-2026 10:00:00', '1,300,000', 'NOP TIEN MAT TAI QUAY')));
     expect(r.added[0].categoryId).toBe(DEPOSIT_CATEGORY);
     expect(cashBalance(await db.transactions.toArray(), 500000)).toBe(200000);
   });

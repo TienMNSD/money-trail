@@ -6,4 +6,9 @@ samples/
 *.PNG
 *.png
 !public/icons/*.png
-.claude/settings.local.json
+# Claude Code files stay on the dev machine, never on GitHub:
+# agents, skills, settings, launch config, project instructions.
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+**/CLAUDE.md

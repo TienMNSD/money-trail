@@ -1,0 +1,4 @@
+Agribank: 13:45 17/12 TK 012xxx789: (+) 50.000 VND (NGUYEN VAN A chuyen tien)
+SD: 1.234.567 VND
+Agribank: 18:02 17/12 TK 012xxx789: (-) 34.000 VND (Thanh toan GRAB)
+SD: 1.200.567 VND

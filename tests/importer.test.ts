@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import { MoneyDB } from '../src/core/db';
-import { importParsed } from '../src/core/importer';
+import { importAs } from './helpers';
 import { parseVcbText } from '../src/core/vcbParser';
 import { learnCategory } from '../src/core/learn';
 import { bankGaps, cashBalance, totals, budgetStatus } from '../src/core/stats';
@@ -18,18 +18,18 @@ beforeEach(async () => {
 
 describe('importParsed', () => {
   it('adds new transactions and skips exact duplicates', async () => {
-    const r1 = await importParsed(db, parseVcbText(sample));
+    const r1 = await importAs(db, parseVcbText(sample));
     expect(r1.added).toHaveLength(4);
-    const r2 = await importParsed(db, parseVcbText(sample));
+    const r2 = await importAs(db, parseVcbText(sample));
     expect(r2.added).toHaveLength(0);
     expect(await db.transactions.count()).toBe(4);
   });
 
   it('completes a truncated memo from a later screenshot', async () => {
-    await importParsed(db, parseVcbText(sample)); // last card truncated
+    await importAs(db, parseVcbText(sample)); // last card truncated
     const full =
       'S6 du TK VCB 0123456789012 -45,000 VND luc 14-12-2026 13:07:24. S6 du 492,218 VND. Ref MBVCB.10000000004.000005.NGUYEN VAN A chuyen tien.CT tu 0123456789012 NGUYEN VAN A toi 9988776655 PHO BO HA NOI\nS6 du TK VCB 0123456789012 -10,000 VND luc 14-12-2026 09:00:00. S6 du 6,537,218 VND. Ref MBVCB.1.x';
-    const r = await importParsed(db, parseVcbText(full));
+    const r = await importAs(db, parseVcbText(full));
     expect(r.updated).toHaveLength(1);
     expect(r.added).toHaveLength(1);
     const t = await db.transactions.where('dedupeKey').equals('0123456789012|2026-12-14T13:07:24|-45000').first();
@@ -39,14 +39,14 @@ describe('importParsed', () => {
   });
 
   it('treats OCR time misread as duplicate via balance', async () => {
-    await importParsed(db, parseVcbText(sample));
+    await importAs(db, parseVcbText(sample));
     const misread = sample.replace('12:39:25', '12:59:25');
-    const r = await importParsed(db, parseVcbText(misread));
+    const r = await importAs(db, parseVcbText(misread));
     expect(r.added).toHaveLength(0);
   });
 
   it('suggests categories and learns from corrections', async () => {
-    const r = await importParsed(db, parseVcbText(sample));
+    const r = await importAs(db, parseVcbText(sample));
     // incoming money never gets an expense category, even if the memo says "gui xe" / "tien an"
     expect(r.added.find((t) => t.amount === 150000)!.categoryId).toBe('nhan-tien');
     expect(r.added.find((t) => t.amount === 730000)!.categoryId).toBe('nhan-tien');
@@ -54,20 +54,20 @@ describe('importParsed', () => {
     expect(hkd.categoryId).toBe('chuyen-khoan-di');
     await learnCategory(db, hkd, 'cafe');
     const next = 'S6 du TK VCB 0123456789012 -25,000 VND luc 16-12-2026 08:00:00. S6 du 7,307,218 VND. Ref MBVCB.999.NGUYEN VAN A chuyen tien.CT tu 0123456789012 NGUYEN VAN A toi #TKP#ABC#HKD QUAN ANNGON';
-    const r2 = await importParsed(db, parseVcbText(next));
+    const r2 = await importAs(db, parseVcbText(next));
     expect(r2.added[0].categoryId).toBe('cafe');
   });
 
   it('keyword rules apply to outgoing money', async () => {
     const out = 'S6 du TK VCB 0123456789012 -30,000 VND luc 16-12-2026 08:00:00. S6 du 1,000,000 VND. Ref MBVCB.1.NGUYEN VAN A chuyen tien gui xe thang 12';
-    const r = await importParsed(db, parseVcbText(out));
+    const r = await importAs(db, parseVcbText(out));
     expect(r.added[0].categoryId).toBe('di-chuyen');
   });
 });
 
 describe('stats', () => {
   it('no gaps on consistent chain; gap when a tx is missing', async () => {
-    await importParsed(db, parseVcbText(sample));
+    await importAs(db, parseVcbText(sample));
     let all = await db.transactions.toArray();
     expect(bankGaps(all).size).toBe(0);
     await db.transactions.where('amount').equals(730000).delete().catch(async () => {

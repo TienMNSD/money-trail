@@ -3,12 +3,14 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../core/db';
 import { learnCategory } from '../core/learn';
 import { learnKey } from '../core/categorize';
-import { dedupeKey } from '../core/vcbParser';
+import { rekey } from '../core/vcbParser';
 import type { Transaction } from '../core/types';
 import { useCategories } from '../ui/hooks';
-import { CategoryPicker } from '../ui/CategoryPicker';
-import { formatVnd, parseMoney } from '../ui/format';
-import { DEPOSIT_CATEGORY } from '../core/categories';
+import { CategoryPicker, RefundPicker } from '../ui/CategoryPicker';
+import { formatVnd, parseMoney, storedDatetime } from '../ui/format';
+import { INTERNAL_CATEGORY, LOAN_CATEGORY, transferAllowed } from '../core/categories';
+import { PersonField } from '../ui/PersonField';
+import { deleteTransaction, syncTransferPeer, unpairTransfer } from '../core/manual';
 
 export const VALID_DT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
@@ -26,20 +28,31 @@ function EditorForm({ tx, onClose }: { tx: Transaction; onClose: () => void }) {
   const { list, map } = useCategories();
   const [cat, setCat] = useState(tx.categoryId);
   const [note, setNote] = useState(tx.note ?? '');
+  const initPerson = tx.person ?? tx.counterparty ?? '';
+  const [person, setPerson] = useState(initPerson);
   const initAmount = String(Math.abs(tx.amount));
   const initBalance = tx.balance != null ? String(tx.balance) : '';
   const initWhen = tx.datetime.slice(0, 16);
   const [amountText, setAmountText] = useState(initAmount);
   const [balanceText, setBalanceText] = useState(initBalance);
   const [when, setWhen] = useState(initWhen);
-  const isBank = tx.source === 'bank';
-  const canLearn = isBank && !!learnKey(tx);
+  // Rows read from a screenshot (have a dedupeKey); hand-entered rows on bank accounts are not.
+  const fromScreenshot = !!tx.dedupeKey;
+  // One row of a linked transfer between own accounts: its category is fixed (see unpair()).
+  const linked = tx.transferPeer != null && tx.categoryId === INTERNAL_CATEGORY;
+  const peer = useLiveQuery(() => (tx.transferPeer != null ? db.transactions.get(tx.transferPeer) : undefined), [tx.transferPeer]);
+  // Both rows read from screenshots: can be un-paired. Both typed by hand: edited/deleted together.
+  // Mixed (a hand-entered transfer whose bank side later matched a screenshot): neither.
+  const bothScreens = linked && fromScreenshot && !!peer?.dedupeKey;
+  const bothHand = linked && !fromScreenshot && !!peer && !peer.dedupeKey;
+  const canLearn = fromScreenshot && !!learnKey(tx);
   const [remember, setRemember] = useState(canLearn);
   const sign = tx.amount < 0 ? -1 : 1;
   const amount = parseMoney(amountText);
   const dtValid = VALID_DT.test(when);
   const amountValid = amountText === initAmount || amount > 0;
-  const valid = dtValid && amountValid;
+  const isLoan = cat === LOAN_CATEGORY;
+  const valid = dtValid && amountValid && (!isLoan || !!person.trim());
 
   async function save() {
     if (!valid) return;
@@ -51,60 +64,92 @@ function EditorForm({ tx, onClose }: { tx: Transaction; onClose: () => void }) {
     }
     if ((note.trim() || undefined) !== tx.note) {
       patch.note = note.trim() || undefined;
-      if (!isBank) patch.memo = note.trim();
+      if (!fromScreenshot) patch.memo = note.trim();
     }
+    if (isLoan && person.trim() !== (tx.person ?? '')) patch.person = person.trim();
+    if (!isLoan && tx.person) patch.person = undefined;
     if (amountText !== initAmount) patch.amount = sign * amount;
-    if (isBank && balanceText !== initBalance) {
+    if (fromScreenshot && balanceText !== initBalance) {
       const b = parseMoney(balanceText);
       patch.balance = balanceText.trim() === '' || Number.isNaN(b) ? null : b;
     }
-    if (when !== initWhen) patch.datetime = `${when}:${tx.datetime.slice(17, 19) || '00'}`;
-    if (isBank && (patch.amount != null || patch.datetime) && tx.account) {
-      patch.dedupeKey = dedupeKey({
-        account: tx.account,
+    if (when !== initWhen) {
+      patch.datetime = storedDatetime(when, tx.datetime.slice(17, 19) || '00');
+      patch.dateGuessed = false; // the user set it: a later screenshot must not move it
+    }
+    if (fromScreenshot && (patch.amount != null || patch.datetime || patch.balance !== undefined) && tx.account) {
+      patch.dedupeKey = rekey(tx.dedupeKey!, {
         datetime: patch.datetime ?? tx.datetime,
         amount: patch.amount ?? tx.amount,
+        balance: patch.balance !== undefined ? patch.balance : tx.balance,
       });
     }
     await db.transactions.update(tx.id!, patch);
+    if (bothHand && (patch.amount != null || patch.datetime)) await syncTransferPeer(db, tx.id!);
     if (patch.categoryId && remember && canLearn) await learnCategory(db, tx, patch.categoryId);
     onClose();
   }
 
   async function remove() {
-    if (!confirm('Xoá giao dịch này? Không thể hoàn tác.')) return;
-    await db.transactions.delete(tx.id!);
+    const text = !linked
+      ? 'Xoá giao dịch này? Không thể hoàn tác.'
+      : bothHand
+        ? 'Xoá lần chuyển này? Cả hai dòng (tài khoản đi và tài khoản đến) sẽ bị xoá. Không thể hoàn tác.'
+        : 'Xoá giao dịch này? Dòng bên kia của lần chuyển vẫn giữ lại và thành khoản thu/chi bình thường (tính vào thu chi). Không thể hoàn tác.';
+    if (!confirm(text)) return;
+    await deleteTransaction(db, tx.id!);
+    onClose();
+  }
+
+  async function unpair() {
+    if (!confirm('Bỏ ghép? Hai dòng sẽ thành khoản chi và khoản thu bình thường (tính vào thu chi), bạn tự chọn lại danh mục.')) return;
+    await unpairTransfer(db, tx.id!);
     onClose();
   }
 
   const out = tx.amount < 0;
-  const pickList = list.filter((c) =>
-    c.kind === 'transfer' ? (out ? c.id !== DEPOSIT_CATEGORY : isBank && c.id === DEPOSIT_CATEGORY) : true,
-  );
+  const pickList = list.filter((c) => c.kind !== 'transfer' || transferAllowed(c.id, tx.amount, tx.source));
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
       <div className="sheet" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
           <button className="link" onClick={onClose}>Đóng</button>
-          <h3>{isBank ? '🏦 Giao dịch VCB' : '💵 Tiền mặt'}</h3>
+          <h3>{fromScreenshot ? '🏦 Giao dịch từ ảnh' : '✍️ Giao dịch nhập tay'}</h3>
           <button className="link strong" disabled={!valid} onClick={save}>Lưu</button>
         </div>
         <div className={`editor-amount ${tx.amount >= 0 ? 'pos' : 'neg'}`}>{formatVnd(tx.amount, true)}</div>
-        {isBank && (
+        {fromScreenshot && (
           <div className="memo-box">
             <small className="muted">Nội dung gốc{tx.partial ? ' (có thể bị cắt trong ảnh)' : ''}</small>
             <p>{tx.memo || '—'}</p>
             {tx.ref && <small className="muted">Ref {tx.ref}</small>}
           </div>
         )}
+        {linked ? (
+          <div className="memo-box">
+            <p>🔁 Chuyển giữa tài khoản của bạn (không tính vào thu chi)</p>
+            {bothScreens ? (
+              <button className="link" onClick={unpair}>Bỏ ghép (đây là hai khoản khác nhau)</button>
+            ) : bothHand ? (
+              <small className="muted">Sửa số tiền hoặc thời gian sẽ sửa cả dòng bên kia.</small>
+            ) : (
+              <small className="muted">Dòng bên kia đã khớp với ảnh ngân hàng: sửa ở đây không sửa dòng đó.</small>
+            )}
+          </div>
+        ) : (
         <CategoryPicker
           list={pickList}
           value={cat}
           onChange={setCat}
-          kinds={out ? ['expense', 'transfer'] : isBank ? ['income', 'transfer'] : ['income']}
+          keep={tx.categoryId}
+          exclude={INTERNAL_CATEGORY} // only pairing makes a transfer between own accounts
+          kinds={out ? ['expense', 'transfer'] : ['income', 'transfer']}
         />
-        {canLearn && cat !== tx.categoryId && (
+        )}
+        {!linked && !out && <RefundPicker list={list} value={cat} onChange={setCat} keep={tx.categoryId} />}
+        {isLoan && <PersonField value={person} onChange={setPerson} />}
+        {canLearn && cat !== tx.categoryId && cat !== INTERNAL_CATEGORY && !(!out && map.get(cat ?? '')?.kind === 'expense') && (
           <label className="check">
             <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
             Nhớ: lần sau “{tx.counterparty || learnKey(tx)}” → {map.get(cat ?? '')?.name}
@@ -121,7 +166,7 @@ function EditorForm({ tx, onClose }: { tx: Transaction; onClose: () => void }) {
             <input inputMode="decimal" value={amountText} onChange={(e) => setAmountText(e.target.value)} />
             {!amountValid && <small className="neg">Số tiền không hợp lệ</small>}
           </label>
-          {isBank && (
+          {fromScreenshot && (
             <label className="field">
               <span>Số dư sau giao dịch</span>
               <input inputMode="decimal" value={balanceText} onChange={(e) => setBalanceText(e.target.value)} />

@@ -15,8 +15,8 @@ export default defineConfig({
       registerType: 'prompt',
       includeAssets: ['icons/*.png'],
       manifest: {
-        name: 'Tiền đi đâu',
-        short_name: 'Tiền đi đâu',
+        name: 'Money Trail',
+        short_name: 'Money Trail',
         description: 'Quản lý thu chi cá nhân: Vietcombank (từ ảnh chụp) và tiền mặt. Chạy offline.',
         lang: 'vi',
         start_url: base,

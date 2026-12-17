@@ -1,6 +1,6 @@
 import type { CategoryKind, Rule } from './types';
 import { fold } from './text';
-import { DEPOSIT_CATEGORY } from './categories';
+import { INTERNAL_CATEGORY, WITHDRAW_CATEGORY, transferAllowed } from './categories';
 
 /** Text used for matching a transaction against rules. */
 export function matchText(t: { counterparty?: string; memo: string }): string {
@@ -18,15 +18,23 @@ export function suggestCategory(
   kindOf: (categoryId: string) => CategoryKind | undefined,
 ): string {
   const text = matchText(t);
-  // Money in can only get an income category; money out an expense or transfer category.
+  // Money in gets an income category, money out an expense one, or a transfer category that fits the direction.
   const allowed = (id: string) => {
     const k = kindOf(id);
-    if (k === 'transfer') return t.amount >= 0 ? id === DEPOSIT_CATEGORY : id !== DEPOSIT_CATEGORY;
+    // "Chuyển giữa tài khoản" only comes from pairing both sides, never from a rule.
+    if (id === INTERNAL_CATEGORY) return false;
+    if (k === 'transfer') return transferAllowed(id, t.amount, 'bank');
     return t.amount >= 0 ? k === 'income' : k === 'expense';
   };
+  const direction = t.amount >= 0 ? 'in' : 'out';
   let best: Rule | null = null;
   for (const r of rules) {
     if (!r.pattern || !text.includes(` ${r.pattern} `) || !allowed(r.categoryId)) continue;
+    if (r.direction && r.direction !== direction) continue;
+    // Old learned rules have no direction: one pointing to Thu chi hộ / Vay nợ could hide real spending.
+    if (r.learned && !r.direction && kindOf(r.categoryId) === 'transfer') continue;
+    // An ATM fee is spending, not cash moved to the wallet.
+    if (!r.learned && r.categoryId === WITHDRAW_CATEGORY && text.includes(' phi ')) continue;
     if (
       !best ||
       (r.learned && !best.learned) ||

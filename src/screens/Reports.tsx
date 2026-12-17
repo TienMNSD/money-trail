@@ -1,46 +1,41 @@
 import { useState } from 'react';
 import type { NavProps } from '../App';
-import { useAllTransactions, useCategories } from '../ui/hooks';
-import { byCategory, totals } from '../core/stats';
+import { useAccounts, useAllTransactions, useCategories } from '../ui/hooks';
+import { byCategory, compareWithPrevMonth, dailyExpense, totals } from '../core/stats';
 import { MonthPicker } from '../ui/components';
-import { formatVnd, monthLabel, shiftMonth } from '../ui/format';
-import type { Source } from '../core/types';
+import { changeText, compact, formatVnd, monthLabel, shiftMonth } from '../ui/format';
 
-type SrcFilter = 'all' | Source;
-
-function compact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace('.0', '')}tr`;
-  if (n >= 1000) return `${Math.round(n / 1000)}k`;
-  return String(n);
-}
+/** 'all' or an account id. */
+type SrcFilter = string;
 
 export function Reports({ month, setMonth }: NavProps) {
   const all = useAllTransactions();
   const { map } = useCategories();
+  const accounts = useAccounts();
   const [src, setSrc] = useState<SrcFilter>('all');
   const [side, setSide] = useState<'expense' | 'income'>('expense');
   const [hover, setHover] = useState<number | null>(null);
   const [table, setTable] = useState(false);
   if (!all) return <div className="loading">Đang tải…</div>;
 
-  const scoped = src === 'all' ? all : all.filter((t) => t.source === src);
+  const scoped = src === 'all' ? all : all.filter((t) => t.accountId === src);
   const monthTxs = scoped.filter((t) => t.datetime.startsWith(month));
   const cats = byCategory(monthTxs, map, side);
   const catTotal = cats.reduce((s, [, v]) => s + v, 0);
   const maxCat = cats[0]?.[1] ?? 1;
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const cmp = compareWithPrevMonth(scoped, map, side, month, today);
+  const prevMo = Number(cmp.prevMonth.slice(5));
+  const vsLabel = cmp.period.partial ? `cùng kỳ 1–${cmp.period.to}/${prevMo}` : `tháng ${prevMo}/${cmp.prevMonth.slice(0, 4)}`;
 
   const months = Array.from({ length: 6 }, (_, i) => shiftMonth(month, i - 5));
   const series = months.map((m) => ({ m, ...totals(scoped.filter((t) => t.datetime.startsWith(m)), map) }));
   const maxV = Math.max(1, ...series.flatMap((s) => [s.income, s.expense]));
 
   // Daily spending this month
-  const [y, mo] = month.split('-').map(Number);
-  const days = new Date(y, mo, 0).getDate();
-  const daily = Array.from({ length: days }, () => 0);
-  for (const t of monthTxs) {
-    if (t.amount >= 0 || map.get(t.categoryId ?? '')?.kind === 'transfer') continue;
-    daily[Number(t.datetime.slice(8, 10)) - 1] += -t.amount;
-  }
+  const daily = dailyExpense(monthTxs, map, month);
+  const mo = Number(month.slice(5));
   const maxDay = Math.max(1, ...daily);
   const spentDays = daily.filter((d) => d > 0).length;
 
@@ -59,9 +54,8 @@ export function Reports({ month, setMonth }: NavProps) {
       <div className="chips">
         {(
           [
-            ['all', 'Tất cả nguồn'],
-            ['bank', '🏦 VCB'],
-            ['cash', '💵 Tiền mặt'],
+            ['all', 'Tất cả tài khoản'],
+            ...accounts.list.filter((a) => !a.hidden || a.id === src).map((a) => [a.id, `${a.type === 'cash' ? '💵' : '🏦'} ${a.name}`]),
           ] as [SrcFilter, string][]
         ).map(([k, l]) => (
           <button key={k} className={`chip ${src === k ? 'active' : ''}`} onClick={() => setSrc(k)}>
@@ -99,8 +93,8 @@ export function Reports({ month, setMonth }: NavProps) {
                   <g key={s.m} onClick={() => setHover(active ? null : i)} onMouseEnter={() => setHover(i)}>
                     <rect x={cx - groupW / 2} y={0} width={groupW} height={H} fill="transparent" />
                     {active && <rect x={cx - groupW / 2 + 2} y={padT - 4} width={groupW - 4} height={H - padT - padB + 4} className="hover-band" />}
-                    <path d={barPath(cx - barW - 1, yOf(s.income), barW, H - padB)} fill="var(--series-1)" />
-                    <path d={barPath(cx + 1, yOf(s.expense), barW, H - padB)} fill="var(--series-2)" />
+                    <path d={barPath(cx - barW - 1, yOf(Math.max(0, s.income)), barW, H - padB)} fill="var(--series-1)" />
+                    <path d={barPath(cx + 1, yOf(Math.max(0, s.expense)), barW, H - padB)} fill="var(--series-2)" />
                     <text x={cx} y={H - 6} textAnchor="middle" className={`tick ${s.m === month ? 'strong' : ''}`}>
                       {s.m.slice(5)}/{s.m.slice(2, 4)}
                     </text>
@@ -128,6 +122,7 @@ export function Reports({ month, setMonth }: NavProps) {
             <button className={side === 'income' ? 'active' : ''} onClick={() => setSide('income')}>Thu</button>
           </div>
         </div>
+        {cats.length > 0 && month <= today.slice(0, 7) && <p className="muted small">So với {vsLabel}</p>}
         {cats.length === 0 && <p className="muted">Chưa có dữ liệu tháng này.</p>}
         {cats.map(([id, v]) => {
           const c = map.get(id);
@@ -138,9 +133,16 @@ export function Reports({ month, setMonth }: NavProps) {
                 <span>{formatVnd(v)} <small className="muted">{Math.round((v / catTotal) * 100)}%</small></span>
               </div>
               <div className="hbar"><div style={{ width: `${(v / maxCat) * 100}%` }} /></div>
+              {cmp.byCategory.has(id) && <small className="change-note">{changeText(cmp.byCategory.get(id)!)}</small>}
             </div>
           );
         })}
+        {cmp.dropped.length > 0 && (
+          <p className="muted small">
+            {side === 'expense' ? 'Có chi' : 'Có thu'} {vsLabel}, tháng này chưa có:{' '}
+            {cmp.dropped.map(([id, v]) => `${map.get(id)?.icon ?? '❔'} ${map.get(id)?.name ?? 'Chưa phân loại'} (${compact(v)})`).join(', ')}
+          </p>
+        )}
       </section>
 
       <section className="card">
@@ -152,7 +154,7 @@ export function Reports({ month, setMonth }: NavProps) {
         <div className="daily">
           {daily.map((v, i) => (
             <div key={i} className="daily-col" title={`${i + 1}/${mo}: ${formatVnd(v)}`}>
-              <div style={{ height: `${(v / maxDay) * 100}%` }} />
+              <div style={{ height: `${(Math.max(0, v) / maxDay) * 100}%` }} />
               {(i === 0 || (i + 1) % 5 === 0) && <small>{i + 1}</small>}
             </div>
           ))}
