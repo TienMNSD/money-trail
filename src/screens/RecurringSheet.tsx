@@ -7,7 +7,8 @@ import { defaultStartMonth, deleteRecurring, localToday, saveRecurring, setRecur
 import { useAccounts, useCategories } from '../ui/hooks';
 import { CategoryPicker } from '../ui/CategoryPicker';
 import { PersonField } from '../ui/PersonField';
-import { formatVnd, parseMoney } from '../ui/format';
+import { MoneyInput } from '../ui/MoneyInput';
+import { formatVnd, groupDigits, parseMoney } from '../ui/format';
 
 /** Add or edit a monthly recurring item (Cài đặt → Khoản cố định). */
 export function RecurringSheet({ item, onClose }: { item?: Recurring; onClose: () => void }) {
@@ -17,7 +18,7 @@ export function RecurringSheet({ item, onClose }: { item?: Recurring; onClose: (
   const today = localToday();
   const [direction, setDirection] = useState<'in' | 'out'>(item?.direction ?? 'out');
   const [name, setName] = useState(item?.name ?? '');
-  const [amountText, setAmountText] = useState(item ? String(item.amount) : '');
+  const [amountText, setAmountText] = useState(item ? groupDigits(item.amount) : '');
   const [accountId, setAccountId] = useState(item?.accountId ?? CASH_ACCOUNT);
   const [cat, setCat] = useState<string | null>(item?.categoryId ?? null);
   const [person, setPerson] = useState(item?.person ?? '');
@@ -86,7 +87,7 @@ export function RecurringSheet({ item, onClose }: { item?: Recurring; onClose: (
         </label>
         <label className="field">
           <span>Số tiền mỗi kỳ (sửa được khi ghi)</span>
-          <input className="amount-input" inputMode="decimal" placeholder="0" value={amountText} onChange={(e) => setAmountText(e.target.value)} />
+          <MoneyInput className="amount-input" placeholder="0" value={amountText} onChange={setAmountText} />
           {amount > 0 && <small className="muted">{formatVnd(amount)}</small>}
         </label>
         <label className="field">

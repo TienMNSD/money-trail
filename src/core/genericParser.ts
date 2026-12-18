@@ -25,6 +25,8 @@ export interface GenericRow {
   accountTail: string | null;
   /** Stable id for the review list (React key); not stored. */
   id?: string;
+  /** Date from a "Hôm nay/Hôm qua" header: a later row with the real date corrects it. */
+  dateGuessed?: boolean;
 }
 
 const pad = (n: string | number) => String(n).padStart(2, '0');
@@ -45,6 +47,8 @@ const DATE_RES: { re: RegExp; get: (m: RegExpExecArray, now: Date) => string | n
   },
 ];
 const TIME_RE = /\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b/g;
+/** "Hôm nay - 12:53" / "Hôm qua" list header (OCR: "H6m nay", "Hém qua"); only at the start of a line. */
+const RELATIVE_DAY = /^H\S{1,2}m\s*(nay|qua)\b(?=\s*(?:[-•·,:]?\s*\d{1,2}:\d{2}|$))/i;
 
 function ok(y: string, mo: string, d: string): string | null {
   const M = Number(mo), D = Number(d);
@@ -71,7 +75,8 @@ const toInt = (s: string) => Number(s.replace(/[.,]/g, ''));
 interface Line {
   raw: string;
   masked: string; // dates and times replaced by spaces
-  dates: { at: number; date: string }[];
+  /** rel: from a "Hôm nay/Hôm qua" header, a guess (the screenshot may be older than today). */
+  dates: { at: number; date: string; rel?: boolean }[];
   times: { at: number; time: string }[];
   amounts: { at: number; end: number; value: number; strong: boolean; sign: 'in' | 'out' | null }[];
   balances: { at: number; value: number }[];
@@ -92,6 +97,12 @@ function scanLine(raw: string, now: Date): Line {
         blank(m.index, m[0].length);
       }
     }
+  }
+  const rel = raw.match(RELATIVE_DAY);
+  if (rel) {
+    const d = new Date(now);
+    if (fold(rel[1]) === 'qua') d.setDate(d.getDate() - 1);
+    dates.push({ at: 0, date: ymd(d), rel: true });
   }
   TIME_RE.lastIndex = 0;
   let t: RegExpExecArray | null;
@@ -183,7 +194,7 @@ export function parseGenericText(text: string, now: Date = new Date()): GenericR
     } else if (!memoLines.length || label) {
       for (let i = Math.max(afterLi, li + 1); i < nextLi; i++) {
         const raw = lines[i].raw;
-        if (STOP_LABEL.test(raw)) break;
+        if (STOP_LABEL.test(raw) || RELATIVE_DAY.test(raw)) break; // "Hôm qua - 08:10" starts the next card
         const lab = raw.match(MEMO_LABEL);
         const t = raw.match(TIME_AT_END);
         if (lab) {
@@ -203,7 +214,19 @@ export function parseGenericText(text: string, now: Date = new Date()): GenericR
 
     // Time / date: on the amount line, else in the memo (time at its end), else nearest above.
     let time = l.times[0]?.time ?? memoTime;
-    let date = l.dates[0]?.date ?? null;
+    let dateE: Line['dates'][number] | undefined = l.dates[0];
+    // "... -40,000 VND lúc" / "15-12-2026 12:53:41. Số dư ..." (VCB style): the line right after the
+    // amount STARTS with this record's own date and time. Only when nothing above in this record
+    // gives a real date: a later date line may be a memo, an effective date or the next record.
+    const continuation = (i: number) => !!lines[i] && lines[i].dates[0]?.at === 0 && !lines[i].dates[0].rel && lines[i].times.length > 0;
+    // (the previous record's own continuation line is not "above" this one)
+    const from = prevLi >= 0 && continuation(prevLi + 1) ? prevLi + 2 : prevLi + 1;
+    const realAbove = lines.slice(from, li).some((x) => x.dates.some((d) => !d.rel));
+    const next = lines[li + 1];
+    if (!dateE && !memoBefore && !realAbove && li + 1 < nextLi && continuation(li + 1)) {
+      dateE = next.dates[0];
+      if (!l.times.length) time = next.times[0].time;
+    }
     if (memoBefore && !time) {
       // Memo above the amount: this record's time is below it (until the next record's memo) ...
       for (let i = li + 1; i < nextLi && !time; i++) {
@@ -211,17 +234,18 @@ export function parseGenericText(text: string, now: Date = new Date()): GenericR
         time = lines[i].times[0]?.time ?? null;
       }
     }
-    for (let i = li - 1; i > prevLi && (!time || !date); i--) {
+    for (let i = li - 1; i > prevLi && (!time || !dateE); i--) {
       time ??= lines[i].times[0]?.time ?? null;
-      date ??= lines[i].dates[0]?.date ?? null;
+      dateE ??= lines[i].dates[0];
       // ... or between its memo and the amount, never above its own memo (that is the previous record).
       if (memoBefore && isFree(lines[i])) {
-        for (let j = i - 1; j > prevLi && !date; j--) date = lines[j].dates[0]?.date ?? null;
+        for (let j = i - 1; j > prevLi && !dateE; j--) dateE = lines[j].dates[0];
         break;
       }
     }
     // Date group header further up (lists show the day once for many rows).
-    for (let i = prevLi; !date && i >= 0; i--) date = lines[i].dates[0]?.date ?? null;
+    for (let i = prevLi; !dateE && i >= 0; i--) dateE = lines[i].dates[0];
+    const date = dateE?.date ?? null;
 
     // Account (often masked)
     let accountTail: string | null = null;
@@ -238,7 +262,7 @@ export function parseGenericText(text: string, now: Date = new Date()): GenericR
       const isOut = OUT_WORDS.test(words);
       direction = isIn !== isOut ? (isIn ? 'in' : 'out') : null;
     }
-    return { amount: a.value, direction, date, time, balance, memo, accountTail };
+    return { amount: a.value, direction, date, time, balance, memo, accountTail, ...(dateE?.rel ? { dateGuessed: true } : {}) };
   });
 }
 
@@ -261,6 +285,15 @@ export function inferDirections(rows: GenericRow[], stored: { balance?: number |
     if (prev.balance - r.amount === r.balance) return { ...r, direction: 'out' };
     return r;
   });
+}
+
+/** What the user still has to fill in on a review row before it can be saved. */
+export function rowProblems(r: GenericRow): string[] {
+  const out: string[] = [];
+  if (!r.direction) out.push('Chọn Vào hoặc Ra');
+  if (!(r.amount > 0)) out.push('Nhập số tiền');
+  if (!r.date) out.push('Chọn ngày');
+  return out;
 }
 
 /** true for rows whose balance does not follow from the previous (older) row: possible misread / fake SMS. */
@@ -296,6 +329,7 @@ export function rowsToParsed(rows: GenericRow[], accountId: string, now: Date = 
       counterparty: '',
       maybeTruncated: false,
       precision: 'minute',
+      ...(r.dateGuessed ? { dateGuessed: true } : {}),
     };
   });
 }

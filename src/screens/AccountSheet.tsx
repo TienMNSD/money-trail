@@ -2,11 +2,10 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../core/db';
 import { BANKS, bankById, canReadScreenshots } from '../core/banks';
-import { CASH_ACCOUNT, createAccount, deleteAccount, hasScreenshotRows, numberOwner, numberTakenMessage } from '../core/accounts';
+import { CASH_ACCOUNT, PURPOSES, createAccount, deleteAccount, hasScreenshotRows, joinPurposes, numberOwner, numberTakenMessage, parsePurposes } from '../core/accounts';
 import type { Account } from '../core/types';
-import { formatVnd, parseMoney } from '../ui/format';
-
-export const PURPOSES = ['Chi tiêu', 'Nhận lương', 'Tiết kiệm', 'Khác'];
+import { MoneyInput } from '../ui/MoneyInput';
+import { formatVnd, groupDigits, parseMoney } from '../ui/format';
 
 const GROUPS: [string, string][] = [
   ['popular', 'Ngân hàng phổ biến'],
@@ -21,8 +20,25 @@ export function AccountSheet({ account, onClose }: { account?: Account; onClose:
   const [bankId, setBankId] = useState(account?.bankId ?? '');
   const [name, setName] = useState(account?.name ?? '');
   const [nameTouched, setNameTouched] = useState(editing);
-  const [balanceText, setBalanceText] = useState(account ? String(account.initialBalance) : '');
-  const [purpose, setPurpose] = useState(account?.purpose ?? '');
+  const [balanceText, setBalanceText] = useState(account ? groupDigits(account.initialBalance) : '');
+  const [purposes, setPurposes] = useState(
+    parsePurposes(account?.purpose).map((p) => PURPOSES.find((b) => b.toLowerCase() === p.toLowerCase()) ?? p),
+  );
+  // Chips offered: the built-in ones, plus this account's own typed ones (never other accounts').
+  const [ownPurposes, setOwnPurposes] = useState(
+    parsePurposes(account?.purpose).filter((p) => !PURPOSES.some((b) => b.toLowerCase() === p.toLowerCase())),
+  );
+  const [typed, setTyped] = useState('');
+  const togglePurpose = (p: string) => setPurposes((ps) => (ps.includes(p) ? ps.filter((x) => x !== p) : [...ps, p]));
+  function addTyped() {
+    const added = parsePurposes(joinPurposes([typed]));
+    const all = [...PURPOSES, ...ownPurposes];
+    const fresh = added.filter((p) => !all.some((o) => o.toLowerCase() === p.toLowerCase()));
+    setOwnPurposes((o) => [...o, ...fresh]);
+    // select the typed ones (an existing chip with another case is selected as it is)
+    setPurposes((ps) => parsePurposes(joinPurposes([...ps, ...added.map((p) => all.find((o) => o.toLowerCase() === p.toLowerCase()) ?? p)])));
+    setTyped('');
+  }
   const [number, setNumber] = useState(account?.number ?? '');
   const [error, setError] = useState('');
   const txCount = useLiveQuery(() => (account ? db.transactions.where('accountId').equals(account.id).count() : 0), [account?.id], 0);
@@ -57,11 +73,11 @@ export function AccountSheet({ account, onClose }: { account?: Account; onClose:
         await db.accounts.update(account.id, {
           name: name.trim(),
           initialBalance: balance,
-          purpose: purpose || undefined,
+          purpose: joinPurposes([...purposes, typed]) /* text typed but not added yet counts too */,
           ...(isCash ? {} : { number: digits || undefined }),
         });
       } else {
-        await createAccount(db, { bankId, name, initialBalance: balance, purpose, number });
+        await createAccount(db, { bankId, name, initialBalance: balance, purpose: joinPurposes([...purposes, typed]) /* text typed but not added yet counts too */, number });
       }
       onClose();
     } catch (e) {
@@ -105,7 +121,6 @@ export function AccountSheet({ account, onClose }: { account?: Account; onClose:
                   {BANKS.filter((b) => b.group === g).map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.short}
-                      {canReadScreenshots(b.id) ? ' (đọc được ảnh)' : ''}
                     </option>
                   ))}
                 </optgroup>
@@ -134,21 +149,36 @@ export function AccountSheet({ account, onClose }: { account?: Account; onClose:
         </label>
         <label className="field">
           <span>{editing ? 'Số dư lúc thêm vào app' : 'Số dư hiện tại'}</span>
-          <input inputMode="decimal" placeholder="0" value={balanceText} onChange={(e) => setBalanceText(e.target.value)} />
+          <MoneyInput placeholder="0" value={balanceText} onChange={setBalanceText} />
           {balance !== 0 && !Number.isNaN(balance) && <small className="muted">{formatVnd(balance)}</small>}
           {(readable || bankId === 'vcb') && (
             <small className="muted">Khi có ảnh chụp, app dùng số dư trong ảnh mới nhất.</small>
           )}
         </label>
-        <label className="field">
-          <span>Mục đích</span>
-          <select value={purpose} onChange={(e) => setPurpose(e.target.value)}>
-            <option value="">— Không —</option>
-            {PURPOSES.map((p) => (
-              <option key={p} value={p}>{p}</option>
+        <div className="field">
+          <span>Mục đích (chọn nhiều được)</span>
+          <div className="chips purpose-chips">
+            {[...PURPOSES, ...ownPurposes].map((p) => (
+              <button key={p} type="button" className={`chip ${purposes.includes(p) ? 'active' : ''}`} aria-pressed={purposes.includes(p)} onClick={() => togglePurpose(p)}>
+                {p}
+              </button>
             ))}
-          </select>
-        </label>
+          </div>
+          <div className="purpose-add">
+            <input
+              value={typed}
+              placeholder="Mục đích khác, VD: Quỹ du lịch"
+              onChange={(e) => setTyped(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault(); // not the form's submit
+                  addTyped();
+                }
+              }}
+            />
+            <button type="button" className="link strong" disabled={!typed.trim()} onClick={addTyped}>Thêm</button>
+          </div>
+        </div>
         {!isCash && (
           <label className="field">
             <span>Số tài khoản hoặc vài số cuối (không bắt buộc)</span>

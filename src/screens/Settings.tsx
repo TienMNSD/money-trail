@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../core/db';
 import { useAccounts, useBudgets, useCategories } from '../ui/hooks';
-import { formatVnd, parseMoney } from '../ui/format';
+import { formatVnd, groupDigits, parseMoney } from '../ui/format';
 import type { Account, CategoryKind } from '../core/types';
 import { fold } from '../core/text';
 import { BackupControls } from './BackupControls';
@@ -10,7 +10,8 @@ import { CategoryEditor } from './CategoryEditor';
 import { RecurringSheet } from './RecurringSheet';
 import { loadPending, localToday, nextDue, type Occurrence } from '../core/recurring';
 import type { Recurring } from '../core/types';
-import { mergeAccounts } from '../core/accounts';
+import { mergeAccounts, parsePurposes } from '../core/accounts';
+import { MoneyInput } from '../ui/MoneyInput';
 import { bankById } from '../core/banks';
 
 export function Settings({ onShowGuide, onOpenAccount }: { onShowGuide: () => void; onOpenAccount: (a?: Account) => void }) {
@@ -182,13 +183,12 @@ function BudgetInput({ label, value, onSave }: { label: string; value?: number; 
   return (
     <label className="budget-input">
       <span>{label}</span>
-      <input
-        inputMode="decimal"
+      <MoneyInput
         placeholder="—"
         aria-invalid={error}
-        value={text ?? (value ? value.toLocaleString('vi-VN') : '')}
-        onChange={(e) => {
-          setText(e.target.value);
+        value={text ?? (value ? groupDigits(value) : '')}
+        onChange={(t) => {
+          setText(t);
           setError(false);
         }}
         onBlur={async () => {
@@ -213,7 +213,7 @@ function AccountRow({ account, others, onOpen }: { account: Account; others: Acc
           {account.hidden && <em className="badge">đã ẩn</em>}
         </b>
         <small className="muted">
-          {[bank, account.number && `•••${account.number.slice(-4)}`, account.purpose].filter(Boolean).join(' · ') || 'Tiền mặt'}
+          {[bank, account.number && `•••${account.number.slice(-4)}`, account.purpose && parsePurposes(account.purpose).join(', ')].filter(Boolean).join(' · ') || 'Tiền mặt'}
         </small>
       </button>
       {account.type === 'bank' && others.length > 0 && (

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../core/db';
 import { loadPending, localToday, possibleDuplicate, recordOccurrence, skipOccurrence, type Occurrence } from '../core/recurring';
-import { formatVnd, parseMoney } from '../ui/format';
+import { MoneyInput } from '../ui/MoneyInput';
+import { formatVnd, groupDigits, parseMoney } from '../ui/format';
 
 /** Home: one card per due occurrence of a recurring item, "Ghi" (one tap) or "Bỏ qua". */
 export function RecurringCards() {
@@ -26,7 +27,7 @@ export function RecurringCards() {
 }
 
 function DueRow({ o }: { o: Occurrence }) {
-  const [amountText, setAmountText] = useState(String(o.item.amount));
+  const [amountText, setAmountText] = useState(groupDigits(o.item.amount));
   const [date, setDate] = useState(o.due);
   const [warnDup, setWarnDup] = useState(false);
   const [error, setError] = useState('');
@@ -64,12 +65,11 @@ function DueRow({ o }: { o: Occurrence }) {
         <small className="muted">tháng {m}/{y}</small>
       </div>
       <div className="due-inputs">
-        <input
+        <MoneyInput
           aria-label="Số tiền"
-          inputMode="decimal"
           value={amountText}
-          onChange={(e) => {
-            setAmountText(e.target.value);
+          onChange={(t) => {
+            setAmountText(t);
             setWarnDup(false);
           }}
         />

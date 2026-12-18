@@ -7,9 +7,10 @@ import { rekey } from '../core/vcbParser';
 import type { Transaction } from '../core/types';
 import { useCategories } from '../ui/hooks';
 import { CategoryPicker, RefundPicker } from '../ui/CategoryPicker';
-import { formatVnd, parseMoney, storedDatetime } from '../ui/format';
+import { formatVnd, groupDigits, parseMoney, parseSignedMoney, storedDatetime } from '../ui/format';
 import { INTERNAL_CATEGORY, LOAN_CATEGORY, transferAllowed } from '../core/categories';
 import { PersonField } from '../ui/PersonField';
+import { MoneyInput } from '../ui/MoneyInput';
 import { deleteTransaction, syncTransferPeer, unpairTransfer } from '../core/manual';
 
 export const VALID_DT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
@@ -30,8 +31,8 @@ function EditorForm({ tx, onClose }: { tx: Transaction; onClose: () => void }) {
   const [note, setNote] = useState(tx.note ?? '');
   const initPerson = tx.person ?? tx.counterparty ?? '';
   const [person, setPerson] = useState(initPerson);
-  const initAmount = String(Math.abs(tx.amount));
-  const initBalance = tx.balance != null ? String(tx.balance) : '';
+  const initAmount = groupDigits(Math.abs(tx.amount));
+  const initBalance = tx.balance != null ? groupDigits(tx.balance) : '';
   const initWhen = tx.datetime.slice(0, 16);
   const [amountText, setAmountText] = useState(initAmount);
   const [balanceText, setBalanceText] = useState(initBalance);
@@ -70,7 +71,7 @@ function EditorForm({ tx, onClose }: { tx: Transaction; onClose: () => void }) {
     if (!isLoan && tx.person) patch.person = undefined;
     if (amountText !== initAmount) patch.amount = sign * amount;
     if (fromScreenshot && balanceText !== initBalance) {
-      const b = parseMoney(balanceText);
+      const b = parseSignedMoney(balanceText); // a balance may be negative
       patch.balance = balanceText.trim() === '' || Number.isNaN(b) ? null : b;
     }
     if (when !== initWhen) {
@@ -163,13 +164,13 @@ function EditorForm({ tx, onClose }: { tx: Transaction; onClose: () => void }) {
           <summary>Sửa số liệu (khi app đọc sai)</summary>
           <label className="field">
             <span>Số tiền</span>
-            <input inputMode="decimal" value={amountText} onChange={(e) => setAmountText(e.target.value)} />
+            <MoneyInput value={amountText} onChange={setAmountText} />
             {!amountValid && <small className="neg">Số tiền không hợp lệ</small>}
           </label>
           {fromScreenshot && (
             <label className="field">
               <span>Số dư sau giao dịch</span>
-              <input inputMode="decimal" value={balanceText} onChange={(e) => setBalanceText(e.target.value)} />
+              <MoneyInput value={balanceText} onChange={setBalanceText} />
             </label>
           )}
           <label className="field">

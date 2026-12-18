@@ -7,6 +7,7 @@ import { formatVnd, parseMoney, storedDatetime } from '../ui/format';
 import { PersonField } from '../ui/PersonField';
 import { INTERNAL_CATEGORY, LOAN_CATEGORY, transferAllowed } from '../core/categories';
 import { CASH_ACCOUNT } from '../core/accounts';
+import { MoneyInput } from '../ui/MoneyInput';
 import { addManual, addTransfer } from '../core/manual';
 
 type Mode = 'out' | 'in' | 'move';
@@ -114,7 +115,7 @@ export function ManualForm({ onClose }: { onClose: () => void }) {
         )}
         <label className="field">
           <span>Số tiền (có thể gõ 50k, 1.2tr)</span>
-          <input className="amount-input" inputMode="decimal" placeholder="0" value={amountText} onChange={(e) => setAmountText(e.target.value)} />
+          <MoneyInput className="amount-input" placeholder="0" value={amountText} onChange={setAmountText} />
           {amount > 0 && <small className="muted">{formatVnd(amount)}</small>}
         </label>
         {mode !== 'move' && (

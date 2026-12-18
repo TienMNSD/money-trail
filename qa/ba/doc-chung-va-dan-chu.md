@@ -103,3 +103,8 @@ Nguồn: `CLAUDE.md`, quyết định người dùng (17/12/2026), code `src/cor
 | 9 | Lưu bị từ chối: giữ màn hình xem lại, hiện lỗi, cho đổi tài khoản/sửa. |
 | 10 | Có ngày không có giờ: cho lưu với 00:00. Chặn ngày tương lai. |
 | 11 | Đọc số có phần thập phân (`50,000.00`, `50.000,00`): bỏ phần lẻ. |
+
+### Sửa lỗi 18/12/2026: ngày giờ lấy nhầm của thẻ phía trên
+- Ảnh lịch sử VCB nhập vào tài khoản ngân hàng khác (bộ đọc chung): ngày giờ "lúc dd-mm-yyyy hh:mm:ss" nằm ở dòng ngay sau số tiền nhưng bộ đọc lấy ngày của thẻ phía trên → dòng đầu thiếu ngày ("Còn 1 dòng cần điền"), các dòng sau lệch ngày → cảnh báo số dư giả.
+- Quy tắc mới: dòng ngay sau số tiền **bắt đầu** bằng ngày + giờ là ngày của bản ghi đó, chỉ khi phía trên trong bản ghi không có ngày thật (ngày trong nội dung, ngày hiệu lực, ngày của bản ghi sau không bị lấy). Tiêu đề "Hôm nay/Hôm qua" đầu dòng cho ngày theo máy, là **ngày đoán** (`dateGuessed`): ảnh/tin sau có ngày thật sẽ sửa lại thay vì thêm bản sao. Màn xem lại ghi "Cần điền: …" từng dòng.
+- Test: `tests/genericDates.test.ts`.

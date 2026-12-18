@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { formatVnd } from '../ui/format';
 import { db } from '../core/db';
-import { importParsed, numberToConfirm, type ImportResult } from '../core/importer';
+import { checkScreenshotAccount, dropStored, importParsed, numberToConfirm, storedMatch, type ImportResult } from '../core/importer';
 import type { ParsedTx } from '../core/vcbParser';
 import { unpairTransfer } from '../core/manual';
 import { INTERNAL_CATEGORY } from '../core/categories';
@@ -116,6 +116,7 @@ export function ImportSheet({ onClose, onEdit, onAddAccount }: { onClose: () => 
     // Files whose undated group could not be placed yet: retried after the other files are in.
     const deferred: (Omit<Ask, 'date' | 'group'> & { items: UndatedGroup['items'] })[] = [];
     const seen = new Set<string>();
+    const rereadSeen = new Set<string>(); // rows of re-read images already queued for review
     for (let i = 0; i < arr.length; i++) {
       const f = arr[i];
       try {
@@ -125,24 +126,50 @@ export function ImportSheet({ onClose, onEdit, onAddAccount }: { onClose: () => 
           continue;
         }
         seen.add(hash);
-        if (await db.images.get(hash)) {
-          upd(i, { status: 'skipped', message: 'Ảnh này đã nhập trước đó' });
+        // Imported before: ask (e.g. a transaction was deleted by mistake). Re-reading is safe:
+        // transactions still stored are dropped as duplicates, only missing ones come back.
+        const before = await db.images.get(hash);
+        if (
+          before &&
+          !confirm(
+            `Ảnh “${f.name}” đã nhập trước đó (${new Date(before.importedAt).toLocaleDateString('vi-VN')}). Vẫn nhập lại?\n\n` +
+              'Giao dịch app nhận ra là đã có (kể cả đã sửa tay) sẽ tự bỏ qua. Giao dịch đã xoá, kể cả xoá cố ý, sẽ được thêm lại.',
+          )
+        ) {
+          upd(i, { status: 'skipped', message: 'Ảnh này đã nhập trước đó (đã bỏ qua)' });
           continue;
         }
         upd(i, { status: 'reading' });
         const text = await ocrImage(f, (p) => upd(i, { progress: p }));
         if (!parse) {
-          const rows = parseGenericText(text);
+          let rows = parseGenericText(text);
           if (!rows.length) {
             upd(i, { status: 'error', message: 'Không tìm thấy giao dịch nào trong ảnh.' });
             continue;
+          }
+          if (before) {
+            // Re-read: rows already stored never reach the review screen (no second answer asked).
+            // ... nor twice when two overlapping old images are re-read in one go.
+            const fresh: typeof rows = [];
+            for (const r of rows) {
+              const k = `${r.amount}|${r.date}|${r.time}|${r.balance}`;
+              if (rereadSeen.has(k) || (await storedMatch(db, account.id, { amount: r.amount, date: r.date, time: r.time, balance: r.balance }))) continue;
+              rereadSeen.add(k);
+              fresh.push(r);
+            }
+            total.duplicates += rows.length - fresh.length;
+            if (!fresh.length) {
+              upd(i, { status: 'done', progress: 1, found: 0, message: `Không có giao dịch mới (${rows.length} đã có)` });
+              continue;
+            }
+            rows = fresh;
           }
           generic.push(...rows);
           genericImages.push({ hash, file: i, found: rows.length });
           upd(i, { status: 'waiting', progress: 1, message: `${rows.length} giao dịch chờ bạn xem lại (bên dưới)` });
           continue;
         }
-        const parsed = parse(text);
+        let parsed = parse(text);
         if (parsed.length === 0) {
           upd(i, { status: 'error', message: `Không tìm thấy giao dịch ${bankName} nào trong ảnh. Ảnh có đúng của tài khoản đã chọn không?` });
           continue;
@@ -150,6 +177,20 @@ export function ImportSheet({ onClose, onEdit, onAddAccount }: { onClose: () => 
         if (!(await confirmNumber(parsed))) {
           upd(i, { status: 'skipped', progress: 1, message: 'Đã huỷ, chưa lưu gì' });
           continue;
+        }
+        const foundAll = parsed.length; // rows in the image, for the image record
+        if (before) {
+          // Re-read: drop rows already stored (wide match: hand-corrected rows, "Hôm nay" read another day),
+          // after the account check so a screenshot of another account is still refused.
+          await checkScreenshotAccount(db, parsed, account.id);
+          const { keep, dropped } = await dropStored(db, account.id, parsed);
+          total.duplicates += dropped;
+          if (!keep.length) {
+            await db.images.put({ hash, importedAt: Date.now(), found: foundAll });
+            upd(i, { status: 'done', progress: 1, found: 0, message: `Không có giao dịch mới (${dropped} đã có)` });
+            continue;
+          }
+          parsed = keep;
         }
         const { parsed: ready, unresolved } = await resolveUndated(db, account.id, parsed);
         const r = ready.length ? await importParsed(db, ready, account.id) : null;
@@ -160,12 +201,12 @@ export function ImportSheet({ onClose, onEdit, onAddAccount }: { onClose: () => 
         }
         if (unresolved) {
           // The image is not marked as imported until its undated items are saved too.
-          deferred.push({ file: i, hash, found: parsed.length, items: unresolved.items });
+          deferred.push({ file: i, hash, found: foundAll, items: unresolved.items });
           upd(i, { status: 'waiting', progress: 1, message: `Đang tìm ngày cho ${unresolved.items.length} giao dịch…` });
           continue;
         }
-        await db.images.put({ hash, importedAt: Date.now(), found: parsed.length });
-        upd(i, { status: 'done', progress: 1, found: parsed.length });
+        await db.images.put({ hash, importedAt: Date.now(), found: foundAll });
+        upd(i, { status: 'done', progress: 1, found: foundAll });
       } catch (e) {
         console.error(e);
         upd(i, { status: 'error', message: (e as Error).message ?? String(e) });

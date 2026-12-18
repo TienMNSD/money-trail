@@ -46,6 +46,39 @@ export function pickedMonth(v: string): string | null {
   return v;
 }
 
+/** "1500000" → "1.500.000" (a leading minus kept); the way amounts show everywhere in the app. */
+export function groupDigits(v: string | number): string {
+  const s = String(v);
+  const neg = s.startsWith('-');
+  const digits = s.replace(/\D/g, '');
+  if (!digits) return neg ? '-' : '';
+  return (neg ? '-' : '') + digits.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+/**
+ * New text of an amount input after a keystroke: plain digits (or digits the input grouped
+ * itself) are regrouped; anything else the user typed (50k, 1,5tr, a "." of their own) stays.
+ */
+export function liveGroup(prev: string, next: string, prevOurs?: boolean): string {
+  const body = next.replace(/^-/, '');
+  const prevBody = prev.replace(/^-/, '');
+  // Were the dots in `prev` put there by the input? (The input passes what it knows.)
+  const ours = prevOurs ?? (prevBody === '' || groupDigits(prevBody) === prevBody);
+  if (/^\d*$/.test(body)) return groupDigits(next);
+  // A unit or "," typed after digits the input grouped: its dots go, so "1.500" + k is 1500k,
+  // never 1.5k. Dots the user typed ("1.250tr") stay decimal marks.
+  if (ours && prev && next.startsWith(prev) && /^[\d.]+$/.test(prevBody) && !/^[\d.]/.test(next.slice(prev.length)))
+    return prev.replace(/\./g, '') + next.slice(prev.length);
+  if (!/^[\d.]+$/.test(body) || body.endsWith('.')) return next;
+  return ours ? groupDigits(next) : next;
+}
+
+/** Amount that may be negative (a balance): "-1.500.000" → -1500000. */
+export function parseSignedMoney(text: string): number {
+  const t = text.trim();
+  return t.startsWith('-') ? -parseMoney(t.slice(1)) : parseMoney(t);
+}
+
 /** Parse "50k", "1.2tr", "45,000", "45000" -> number of VND. */
 export function parseMoney(input: string): number {
   const s = input.trim().toLowerCase().replace(/\s/g, '').replace(/(đ|d|vnd|vnđ)$/, '');
@@ -59,6 +92,25 @@ export function parseMoney(input: string): number {
     return Math.round(num * mult);
   }
   return Number(m[1].replace(/[.,]/g, ''));
+}
+
+/**
+ * Value-axis ticks for a bar chart: always 4 equal intervals from 0, with the smallest step of
+ * 1, 2, 2.5 or 5 × 10^n whose top tick still covers `max` (850k → 0, 250k … 1000k; 34tr → 0 … 40tr).
+ */
+export function niceTicks(max: number): number[] {
+  if (!(max > 0)) return [0];
+  for (let p = 1; ; p *= 10) {
+    const step = [1, 2, 2.5, 5].map((m) => m * p).find((x) => x * 4 >= max);
+    if (step) return [0, 1, 2, 3, 4].map((i) => i * step);
+  }
+}
+
+/** Tick labels with one unit for the whole axis: "250k … 1000k", "2,5tr … 10tr". */
+export function axisLabels(ticks: number[]): string[] {
+  const step = ticks[1] ?? 0;
+  const [div, unit] = step >= 1_000_000 ? [1_000_000, 'tr'] : step >= 1000 ? [1000, 'k'] : [1, ''];
+  return ticks.map((t) => (t === 0 ? '0' : `${String(t / div).replace('.', ',')}${unit}`));
 }
 
 /** Short amount for chart labels: 25k, 1.2tr. */

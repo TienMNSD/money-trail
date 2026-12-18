@@ -62,7 +62,7 @@ export function App() {
   }, []);
 
   const onEdit = (t: Transaction) => setEditing(t.id ?? null);
-  const nav = { month, setMonth, onEdit, goTo: setTab, onAddAccount: () => openAccount() };
+  const nav = { month, setMonth, onEdit, goTo: setTab, onAddAccount: () => openAccount(), onEditAccount: openAccount };
 
   return (
     <div className="app">
@@ -133,4 +133,5 @@ export interface NavProps {
   onEdit: (t: Transaction) => void;
   goTo: (t: Tab) => void;
   onAddAccount: () => void;
+  onEditAccount: (a: Account) => void;
 }

@@ -3,7 +3,7 @@ import type { NavProps } from '../App';
 import { useAccounts, useAllTransactions, useCategories } from '../ui/hooks';
 import { byCategory, compareWithPrevMonth, dailyExpense, totals } from '../core/stats';
 import { MonthPicker } from '../ui/components';
-import { changeText, compact, formatVnd, monthLabel, shiftMonth } from '../ui/format';
+import { changeText, compact, formatVnd, monthLabel, shiftMonth, axisLabels, niceTicks } from '../ui/format';
 
 /** 'all' or an account id. */
 type SrcFilter = string;
@@ -31,16 +31,22 @@ export function Reports({ month, setMonth }: NavProps) {
 
   const months = Array.from({ length: 6 }, (_, i) => shiftMonth(month, i - 5));
   const series = months.map((m) => ({ m, ...totals(scoped.filter((t) => t.datetime.startsWith(m)), map) }));
-  const maxV = Math.max(1, ...series.flatMap((s) => [s.income, s.expense]));
+  // Value axis: round ticks from 0 to just above the highest bar; bars scale to the top tick.
+  const ticks = niceTicks(Math.max(0, ...series.flatMap((s) => [s.income, s.expense])));
+  const maxV = Math.max(1, ticks[ticks.length - 1]);
+  const tickLabels = axisLabels(ticks);
 
   // Daily spending this month
   const daily = dailyExpense(monthTxs, map, month);
   const mo = Number(month.slice(5));
   const maxDay = Math.max(1, ...daily);
+  const dayTicks = niceTicks(Math.max(0, ...daily));
+  const dayTop = Math.max(1, dayTicks[dayTicks.length - 1]);
+  const dayLabels = axisLabels(dayTicks);
   const spentDays = daily.filter((d) => d > 0).length;
 
   // Chart geometry
-  const W = 340, H = 170, padL = 4, padB = 22, padT = 18;
+  const W = 340, H = 170, padL = 34, padB = 22, padT = 18;
   const groupW = (W - padL) / months.length;
   const barW = Math.min(18, groupW / 3);
   const yOf = (v: number) => padT + (H - padT - padB) * (1 - v / maxV);
@@ -85,7 +91,13 @@ export function Reports({ month, setMonth }: NavProps) {
         ) : (
           <div className="chart-wrap">
             <svg viewBox={`0 0 ${W} ${H}`} className="chart" onMouseLeave={() => setHover(null)}>
-              <line x1={0} x2={W} y1={H - padB} y2={H - padB} className="axis" />
+              {ticks.map((t, i) => (
+                <g key={t}>
+                  {t > 0 && <line x1={padL} x2={W} y1={yOf(t)} y2={yOf(t)} className="grid" />}
+                  <text x={padL - 5} y={yOf(t) + 4} textAnchor="end" className="tick">{tickLabels[i]}</text>
+                </g>
+              ))}
+              <line x1={padL} x2={W} y1={H - padB} y2={H - padB} className="axis" />
               {series.map((s, i) => {
                 const cx = padL + groupW * i + groupW / 2;
                 const active = hover === i;
@@ -151,15 +163,24 @@ export function Reports({ month, setMonth }: NavProps) {
           Trung bình {formatVnd(Math.round(daily.reduce((a, b) => a + b, 0) / Math.max(1, spentDays)))} / ngày có chi
           · cao nhất {formatVnd(maxDay === 1 ? 0 : maxDay)}
         </p>
-        <div className="daily">
-          {daily.map((v, i) => (
-            <div key={i} className="daily-col" title={`${i + 1}/${mo}: ${formatVnd(v)}`}>
-              <div style={{ height: `${(Math.max(0, v) / maxDay) * 100}%` }} />
-              {(i === 0 || (i + 1) % 5 === 0) && <small>{i + 1}</small>}
-            </div>
-          ))}
+        <div className="daily-chart">
+          <div className="daily-axis" aria-hidden="true">
+            {dayTicks.map((t, i) => (
+              <small key={t} style={{ bottom: `${(t / dayTop) * 100}%` }}>{dayLabels[i]}</small>
+            ))}
+          </div>
+          <div className="daily">
+            {dayTicks.slice(1).map((t) => (
+              <i key={t} className="gridline" style={{ bottom: `${(t / dayTop) * 100}%` }} />
+            ))}
+            {daily.map((v, i) => (
+              <div key={i} className="daily-col" title={`${i + 1}/${mo}: ${formatVnd(v)}`}>
+                <div style={{ height: `${(Math.max(0, v) / dayTop) * 100}%` }} />
+                {(i === 0 || (i + 1) % 5 === 0) && <small>{i + 1}</small>}
+              </div>
+            ))}
+          </div>
         </div>
-        <p className="muted small">Đỉnh cột: {compact(maxDay === 1 ? 0 : maxDay)}</p>
       </section>
     </>
   );

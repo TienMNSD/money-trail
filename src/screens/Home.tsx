@@ -5,13 +5,14 @@ import { MonthPicker, ProgressBar, TxRow } from '../ui/components';
 import { formatVnd, dayLabel } from '../ui/format';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getSetting, setSetting } from '../core/db';
+import { parsePurposes } from '../core/accounts';
 import { BACKUP_SNOOZE_DAYS, backupReminder, oldestCreatedAt } from '../core/reminder';
 import { useEffect, useState } from 'react';
 import { BackupControls } from './BackupControls';
 import { RecurringCards } from './RecurringCards';
 import { readableBankNames } from '../core/banks';
 
-export function Home({ month, setMonth, onEdit, goTo, onAddAccount }: NavProps) {
+export function Home({ month, setMonth, onEdit, goTo, onAddAccount, onEditAccount }: NavProps) {
   const all = useAllTransactions();
   const { map } = useCategories();
   const accounts = useAccounts();
@@ -52,13 +53,23 @@ export function Home({ month, setMonth, onEdit, goTo, onAddAccount }: NavProps) 
       <section className="wallets">
         {balances.map(({ account, balance, at }) => (
           <div key={account.id} className={`wallet ${account.type}`}>
-            <small>{account.type === 'cash' ? '💵' : '🏦'} {account.name}</small>
+            <button className="wallet-edit" aria-label={`Sửa tài khoản ${account.name}`} onClick={() => onEditAccount(account)}>
+              ✏️
+            </button>
+            <small className="wallet-name">{account.type === 'cash' ? '💵' : '🏦'} {account.name}</small>
+            {account.purpose && <small className="wallet-purpose">{parsePurposes(account.purpose).join(', ')}</small>}
             <b>{formatVnd(balance)}</b>
             <small className="muted">
               {at ? `theo ảnh lúc ${at.slice(11, 16)} ${dayLabel(at.slice(0, 10))}` : 'ước tính'}
             </small>
           </div>
         ))}
+        {!onlyCash && (
+          <button className="wallet wallet-add" onClick={onAddAccount}>
+            <span aria-hidden="true">＋</span>
+            <small>Thêm tài khoản</small>
+          </button>
+        )}
       </section>
       {onlyCash && (
         <button className="card add-account-cta" onClick={onAddAccount}>

@@ -30,6 +30,63 @@ export async function numberToConfirm(db: MoneyDB, accountId: string, parsed: Pa
   return numbers[0];
 }
 
+/** A row read again from an image imported before, in the shape the wide match needs. */
+export interface Candidate {
+  /** Sign ignored: on review the direction may be picked differently the second time. */
+  amount: number;
+  date: string | null; // YYYY-MM-DD, null = undated (Techcombank before resolving)
+  time: string | null; // HH:MM:SS, null/00:00:00 = no time
+  balance: number | null;
+  ref?: string;
+}
+
+const REREAD_DAYS = 7;
+
+/**
+ * Re-reading an image imported before (qa/ba/nhap-lai-anh.md): a row is "already stored" when a
+ * stored row of the account has the same Ref, or the same amount and HH:MM within 7 days (a
+ * "Hôm nay" header read on another day, a date fixed by hand), or the same amount on the same day
+ * with the same balance (or no time). Wider than the normal dedupe on purpose: the same file
+ * gives the same OCR misreads the user corrected by hand. A genuinely deleted twin at the same
+ * HH:MM a few days apart is then not restored (entered by hand) — never counted twice.
+ */
+export function matchStored(stored: Transaction[], c: Candidate): boolean {
+  const amount = Math.abs(c.amount);
+  const hm = c.time && c.time !== '00:00:00' ? c.time.slice(0, 5) : null;
+  const day = (d: string) => new Date(`${d}T00:00:00`).getTime() / 86_400_000;
+  return stored.some((t) => {
+    if (c.ref && t.ref === c.ref) return true;
+    if (Math.abs(t.amount) !== amount) return false;
+    const tDate = t.datetime.slice(0, 10);
+    if (hm && t.datetime.slice(11, 16) === hm) {
+      if (!c.date) return c.balance != null && t.balance === c.balance;
+      if (Math.abs(day(tDate) - day(c.date)) <= REREAD_DAYS) return true;
+    }
+    if (c.date && tDate === c.date) return (c.balance != null && t.balance === c.balance) || !hm;
+    return false;
+  });
+}
+
+export async function storedMatch(db: MoneyDB, accountId: string, c: Candidate): Promise<boolean> {
+  return matchStored(await db.transactions.where('accountId').equals(accountId).toArray(), c);
+}
+
+/** Parsed rows of a re-read image minus those already stored (see matchStored). */
+export async function dropStored(db: MoneyDB, accountId: string, parsed: ParsedTx[]): Promise<{ keep: ParsedTx[]; dropped: number }> {
+  const stored = await db.transactions.where('accountId').equals(accountId).toArray();
+  const keep = parsed.filter(
+    (p) =>
+      !matchStored(stored, {
+        amount: p.amount,
+        date: p.undated ? null : p.datetime.slice(0, 10),
+        time: p.datetime.slice(11, 19) || null,
+        balance: p.balance,
+        ref: p.ref,
+      }),
+  );
+  return { keep, dropped: parsed.length - keep.length };
+}
+
 /** A date and time that exist (31/02, month 13 or 25:00 is an OCR misread). */
 export function realDate(datetime: string): boolean {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(datetime);
@@ -81,13 +138,21 @@ export async function importParsed(
   parsed: ParsedTx[],
   accountId: string,
   /** generic: rows from the generic reader / review screen (keyed on the account, any bank). */
-  opts: { generic?: boolean; accountTail?: string | null } = {},
+  /** reread: the image was imported before — drop rows already stored with the wide match first. */
+  opts: { generic?: boolean; accountTail?: string | null; reread?: boolean } = {},
 ): Promise<ImportResult> {
+  let dropped = 0;
+  if (opts.reread) {
+    // Wrong account picked must still be refused, even if every row would be dropped as stored.
+    if (!opts.generic) await checkScreenshotAccount(db, parsed, accountId);
+    ({ keep: parsed, dropped } = await dropStored(db, accountId, parsed));
+  }
   // Undated items are checked (and refused) below; their placeholder date is not a misread.
   const ok = parsed.filter((p) => p.undated || realDate(p.datetime));
   const result = await importChecked(db, ok, accountId, opts);
   const today = nowLocalIso().slice(0, 10);
   result.badDates = parsed.length - ok.length;
+  result.duplicates += dropped;
   result.future = [...result.added, ...result.updated].filter((t) => t.datetime.slice(0, 10) > today).length;
   return result;
 }
@@ -111,9 +176,23 @@ async function importChecked(
     }
     return importRows(db, parsed, accountId, false, undefined, true);
   }
+  if (parsed.some((p) => p.undated)) throw new Error('Có giao dịch chưa có ngày: cần chọn ngày trước khi lưu.');
+  const { learnNumber, seen } = await checkScreenshotAccount(db, parsed, accountId);
+  return importRows(db, parsed, accountId, learnNumber, seen, false);
+}
+
+/**
+ * The screenshot belongs to the chosen account (reader exists, one account number, not another
+ * account's number). Throws otherwise; nothing is saved. Runs before anything else, a re-read too.
+ */
+export async function checkScreenshotAccount(
+  db: MoneyDB,
+  parsed: ParsedTx[],
+  accountId: string,
+): Promise<{ learnNumber: boolean; seen: string | undefined }> {
+  const account = await db.accounts.get(accountId);
   if (!account || account.type !== 'bank' || !canReadScreenshots(account.bankId))
     throw new Error('Tài khoản này chưa hỗ trợ đọc ảnh, hãy nhập tay.');
-  if (parsed.some((p) => p.undated)) throw new Error('Có giao dịch chưa có ngày: cần chọn ngày trước khi lưu.');
   const numbers = new Set(parsed.map((p) => p.account));
   if (numbers.size > 1) throw new Error('Ảnh có giao dịch của nhiều tài khoản khác nhau. Không có gì được lưu.');
   const seen = [...numbers][0];
@@ -131,7 +210,7 @@ async function importChecked(
       `Số tài khoản •••${seen!.slice(-4)} đã thuộc tài khoản “${owner.name}”. Hãy chọn tài khoản đó (hoặc gộp hai tài khoản trong Cài đặt). Không có gì được lưu.`,
     );
   const learnNumber = !!seen && (!validNumber(account.number) || account.number!.length < seen.length);
-  return importRows(db, parsed, accountId, learnNumber, seen, false);
+  return { learnNumber, seen };
 }
 
 async function importRows(

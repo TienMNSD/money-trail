@@ -58,6 +58,23 @@ export async function hasScreenshotRows(db: MoneyDB, accountId: string): Promise
   return !!(await db.transactions.where('accountId').equals(accountId).filter((t) => !!t.dedupeKey).first());
 }
 
+/** Built-in purposes to pick from; the user can also type their own (just for that account). */
+export const PURPOSES = ['Chi tiêu', 'Nhận lương', 'Tiết kiệm'];
+
+/** An account's purposes, stored in `purpose` as "A, B" (older data: one value). */
+export function parsePurposes(purpose: string | undefined): string[] {
+  const out: string[] = [];
+  for (const p of (purpose ?? '').split(',').map((x) => x.trim()).filter(Boolean))
+    if (!out.some((o) => o.toLowerCase() === p.toLowerCase())) out.push(p);
+  return out;
+}
+
+/** Purposes back to the stored text: trimmed, typed commas split, duplicates (any case) dropped. */
+export function joinPurposes(list: string[]): string | undefined {
+  const out = parsePurposes(list.join(','));
+  return out.length ? out.join(', ') : undefined;
+}
+
 /** Only empty accounts can be deleted (history is never thrown away); hide the others instead. */
 export async function deleteAccount(db: MoneyDB, id: string): Promise<void> {
   if (id === CASH_ACCOUNT) throw new Error('Không xoá được ví tiền mặt.');
